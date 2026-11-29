@@ -23,6 +23,7 @@ import (
 type Store struct {
 	DB                   *sql.DB
 	voicemailMu          sync.Mutex
+	badgeCache           recordingBadgeCache
 	notificationsEnabled bool
 }
 

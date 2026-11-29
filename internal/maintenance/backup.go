@@ -182,15 +182,28 @@ func fileDigestContext(ctx context.Context, path string) (int64, string, error) 
 
 // Read-only and immutable because only a private, closed snapshot is opened.
 // No Open/migrate call is made while inspecting an original backup.
+// A relative pathname in a file URI can be interpreted as an authority.
+func openBackupSnapshot(path string) (*sql.DB, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: abs, RawQuery: url.Values{"mode": {"ro"}, "immutable": {"1"}, "_pragma": {"trusted_schema(OFF)"}}.Encode()}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
 func databaseInfo(ctx context.Context, path string) (Manifest, error) {
 	var m Manifest
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{"mode": {"ro"}, "immutable": {"1"}, "_pragma": {"trusted_schema(OFF)"}}.Encode()}
-	db, e := sql.Open("sqlite", uri.String())
+	db, e := openBackupSnapshot(path)
 	if e != nil {
 		return m, e
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
 	var check string
 	if e = db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&check); e != nil || check != "ok" {
 		return m, ErrInvalidBackup

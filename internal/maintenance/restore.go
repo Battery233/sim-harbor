@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Battery233/sim-harbor/internal/fileops"
 	"github.com/Battery233/sim-harbor/internal/store"
 )
 
@@ -28,15 +29,6 @@ func syncDir(path string) error {
 	}
 	defer f.Close()
 	return f.Sync()
-}
-
-// Link publishes the completed file atomically and refuses an existing target.
-// Rename would replace a database unexpectedly created after directory checks.
-func publishDatabase(pending, target string) error {
-	if err := os.Link(pending, target); err != nil {
-		return err
-	}
-	return os.Remove(pending)
 }
 
 func Restore(ctx context.Context, backup, target, expected string) (RestoreResult, error) {
@@ -139,7 +131,7 @@ func Restore(ctx context.Context, backup, target, expected string) (RestoreResul
 	if e = restoreRecordings(ctx, v, abs); e != nil {
 		return result, e
 	}
-	if e = publishDatabase(pending, filepath.Join(abs, "sim.db")); e != nil {
+	if e = fileops.Publish(pending, filepath.Join(abs, "sim.db")); e != nil {
 		return result, e
 	}
 	if e = syncDir(abs); e != nil {
@@ -190,16 +182,15 @@ func BackupDirectory(ctx context.Context, dir, output string, includeRecordings 
 		return e
 	}
 	defer source.Close()
-	dest, e := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	return publishBackup(ctx, output, source)
+}
+
+func publishBackup(ctx context.Context, output string, source io.Reader) error {
+	dest, e := os.CreateTemp(filepath.Dir(output), ".sim-backup-*.partial")
 	if e != nil {
 		return e
 	}
-	done := false
-	defer func() {
-		if !done {
-			os.Remove(output)
-		}
-	}()
+	defer os.Remove(dest.Name())
 	_, e = io.Copy(dest, &contextReader{ctx: ctx, reader: source})
 	if e == nil {
 		e = dest.Sync()
@@ -211,9 +202,11 @@ func BackupDirectory(ctx context.Context, dir, output string, includeRecordings 
 	if ce != nil {
 		return ce
 	}
-	if e = syncDir(filepath.Dir(output)); e != nil {
+	if e = ctx.Err(); e != nil {
 		return e
 	}
-	done = true
-	return nil
+	if e = fileops.Publish(dest.Name(), output); e != nil {
+		return e
+	}
+	return syncDir(filepath.Dir(output))
 }

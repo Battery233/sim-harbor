@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { slotView, mergeMessages, messageText, hasFormattedText, wifiName } from './presentation.js'
+import {
+  slotView,
+  mergeMessages,
+  refreshInboxPages,
+  messageText,
+  hasFormattedText,
+  wifiName,
+} from './presentation.js'
 test('WiFi名称解码保留真实加号、百分号及无法解码的原值', () => {
   assert.equal(wifiName('Lab%26WiFi+Guest'), 'Lab&WiFi+Guest')
   assert.equal(wifiName('%E5%AE%B6%E5%BA%AD%20WiFi'), '家庭 WiFi')
@@ -186,4 +193,21 @@ test('离线、未来快照与未核对事件不能被心跳伪装为实时正�
   s.status_current_session = true
   s.status_received_at = 200
   assert.equal(slotView(s, 1, 201).label, '正常')
+})
+
+test('轮询跨过一页新短信后恢复连续游标，并移除其他客户端已删除的行', async () => {
+  let rows = Array.from({ length: 65 }, (_, i) => ({ id: 65 - i }))
+  const read = async (before) => {
+    const rest = rows.filter((m) => !before || m.id < before)
+    return { items: rest.slice(0, 50), next_before: rest.length > 50 ? rest[49].id : 0 }
+  }
+  const old = rows.slice(55)
+  const head = await refreshInboxPages(old, read, () => true)
+  assert.equal(head.next_before, 16)
+  const all = mergeMessages(head.items, (await read(head.next_before)).items)
+  assert.deepEqual(all, rows)
+  rows = rows.filter((m) => m.id !== 65 && m.id !== 3)
+  const refreshed = await refreshInboxPages(all, read, () => true)
+  assert.deepEqual(refreshed.items, rows)
+  assert.equal(refreshed.next_before, 0)
 })

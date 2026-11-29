@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Battery233/sim-harbor/internal/fileops"
 	"github.com/Battery233/sim-harbor/internal/recording"
 )
 
@@ -79,8 +80,18 @@ func (s *Store) SaveVoicemail(ctx context.Context, dataDir string, audio []byte,
 	defer s.voicemailMu.Unlock()
 	sum := sha256.Sum256(audio)
 	digest := hex.EncodeToString(sum[:])
-	err = s.DB.QueryRowContext(ctx, `SELECT media_id, created_at FROM voicemails WHERE sha256=? AND slot=? AND start_ts=? AND size=?`, digest, slot, start, len(audio)).Scan(&mediaID, &createdAt)
+	var storedName string
+	err = s.DB.QueryRowContext(ctx, `SELECT media_id, created_at, stored_name FROM voicemails WHERE sha256=? AND slot=? AND start_ts=? AND size=?`, digest, slot, start, len(audio)).Scan(&mediaID, &createdAt, &storedName)
 	if err == nil {
+		if storedName == "" {
+			return mediaID, createdAt, true, nil
+		}
+		if !recording.ValidMediaID(mediaID) || storedName != mediaID+".amr" {
+			return "", 0, false, os.ErrInvalid
+		}
+		if err = s.restoreMissingRecording(ctx, dataDir, storedName, audio, capacity); err != nil {
+			return "", 0, false, err
+		}
 		if err = s.linkStoredVoicemail(ctx, mediaID, phone, now); err != nil {
 			return "", 0, false, err
 		}
@@ -90,7 +101,7 @@ func (s *Store) SaveVoicemail(ctx context.Context, dataDir string, audio []byte,
 		return "", 0, false, err
 	}
 	if len(capacity) > 0 && capacity[0] > 0 {
-		if err = s.checkVoicemailCapacity(ctx, dataDir, int64(len(audio)), capacity[0]); err != nil {
+		if err = s.checkVoicemailCapacity(ctx, dataDir, int64(len(audio)), capacity[0], true); err != nil {
 			return "", 0, false, err
 		}
 	}
@@ -100,39 +111,8 @@ func (s *Store) SaveVoicemail(ctx context.Context, dataDir string, audio []byte,
 	}
 	mediaID = hex.EncodeToString(buf)
 	name := mediaID + ".amr"
-	dir := filepath.Join(dataDir, "voicemail")
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return "", 0, false, err
-	}
-	final := filepath.Join(dir, name)
-	partial := final + ".partial"
-	f, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return "", 0, false, err
-	}
-	_, writeErr := f.Write(audio)
-	if writeErr == nil {
-		writeErr = f.Sync()
-	}
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
-		os.Remove(partial)
-		if writeErr != nil {
-			return "", 0, false, writeErr
-		}
-		return "", 0, false, closeErr
-	}
-	if err = os.Rename(partial, final); err != nil {
-		os.Remove(partial)
-		return "", 0, false, err
-	}
-	// Persist both the file publication and a newly created voicemail directory
-	// before SQLite can commit an index that reports this recording as saved.
-	if err = syncRecordingDirectory(dir); err == nil {
-		err = syncRecordingDirectory(dataDir)
-	}
-	if err != nil {
-		os.Remove(final)
+	final := filepath.Join(dataDir, "voicemail", name)
+	if err = writeRecording(dataDir, name, audio); err != nil {
 		return "", 0, false, err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -164,6 +144,75 @@ func (s *Store) SaveVoicemail(ctx context.Context, dataDir string, audio []byte,
 	return mediaID, now, false, nil
 }
 
+// The identity lookup already matched the incoming digest, slot, time and size.
+func (s *Store) restoreMissingRecording(ctx context.Context, dataDir, name string, audio []byte, capacity []int64) error {
+	dir := filepath.Join(dataDir, "voicemail")
+	st, err := os.Lstat(dir)
+	if err == nil {
+		if !st.IsDir() {
+			return os.ErrInvalid
+		}
+		st, err = os.Lstat(filepath.Join(dir, name))
+		if err == nil {
+			if !st.Mode().IsRegular() || st.Size() != int64(len(audio)) {
+				return os.ErrInvalid
+			}
+			return nil
+		}
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(capacity) > 0 && capacity[0] > 0 {
+		if err := s.checkVoicemailCapacity(ctx, dataDir, int64(len(audio)), capacity[0], false); err != nil {
+			return err
+		}
+	}
+	return writeRecording(dataDir, name, audio)
+}
+
+// Publish the complete file durably before confirming its index or repair.
+func writeRecording(dataDir, name string, audio []byte) error {
+	dir := filepath.Join(dataDir, "voicemail")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return os.ErrInvalid
+	}
+	f, err := os.CreateTemp(dir, ".upload-*.partial")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(audio)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	final := filepath.Join(dir, name)
+	if err = fileops.Publish(f.Name(), final); err != nil {
+		return err
+	}
+	if err = syncRecordingDirectory(dir); err == nil {
+		err = syncRecordingDirectory(dataDir)
+	}
+	if err != nil {
+		os.Remove(final)
+	}
+	return err
+}
+
 func syncRecordingDirectory(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {
@@ -177,13 +226,15 @@ var ErrVoicemailCapacity = errors.New("voicemail capacity reached")
 
 // Count real files, including unindexed files left after an interrupted write.
 // Never delete old recordings. Bound directory work and index growth as well.
-func (s *Store) checkVoicemailCapacity(ctx context.Context, dataDir string, incoming, maximum int64) error {
-	var count int
-	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM voicemails`).Scan(&count); err != nil {
-		return err
-	}
-	if count >= VoicemailIndexLimit {
-		return &VoicemailCapacityError{Reason: "records"}
+func (s *Store) checkVoicemailCapacity(ctx context.Context, dataDir string, incoming, maximum int64, newIndex bool) error {
+	if newIndex {
+		var count int
+		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM voicemails`).Scan(&count); err != nil {
+			return err
+		}
+		if count >= VoicemailIndexLimit {
+			return &VoicemailCapacityError{Reason: "records"}
+		}
 	}
 	if incoming > maximum {
 		return &VoicemailCapacityError{Reason: "bytes"}

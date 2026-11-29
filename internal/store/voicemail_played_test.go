@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestPlaybackMigrationFromTwentyAndPersistence(t *testing.T) {
@@ -82,4 +83,42 @@ func TestNotificationCountsIncludeStatusAlerts(t *testing.T) {
 	if err = s.DB.QueryRow(`SELECT count(*) FROM status_alert_jobs WHERE state='pending'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("alert delivery changed", count, err)
 	}
+}
+
+func TestBadgeCacheRechecksFilesAndTracksPlayedState(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s := open(t, filepath.Join(dir, "sim.db"))
+	recordCall(t, s, callAt(1, "SYNTHETIC", "SYNTHETIC-CARD", 1000), false)
+	audio := []byte("#!AMR\nSYNTHETIC")
+	id, _, _, err := s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		c, e := s.NavigationCounts(ctx, dir)
+		if e != nil || c.UnplayedRecordings != want {
+			t.Fatal(c, want, e)
+		}
+	}
+	check(1)
+	// Changing a file's length leaves the parent directory mtime unchanged.
+	if err = os.Truncate(filepath.Join(dir, "voicemail", id+".amr"), 1); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	s.badgeCache.until = time.Time{}
+	check(0)
+	if err = os.Remove(filepath.Join(dir, "voicemail", id+".amr")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1001); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if _, err = s.MarkVoicemailPlayed(ctx, id, 1002); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
 }

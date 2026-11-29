@@ -73,3 +73,47 @@ func TestVoicemailStorageFailureDoesNotCreateIndex(t *testing.T) {
 		t.Fatal("storage failure created an index", rows, err)
 	}
 }
+
+func TestRecordingRetransmissionRepairsOnlyMissingLiveFile(t *testing.T) {
+	dir := t.TempDir()
+	ctx := t.Context()
+	s := open(t, filepath.Join(dir, "sim.db"))
+	recordCall(t, s, callAt(1, "SYNTHETIC", "SYNTHETIC-CARD", 1000), false)
+	audio := []byte(recording.Header + "SYNTHETIC")
+	id, _, _, err := s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "voicemail", id+".amr")
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.MarkVoicemailPlayed(ctx, id, 1002); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1003, 1); !errors.Is(err, ErrVoicemailCapacity) {
+		t.Fatal("repair bypassed capacity", err)
+	}
+	jobs := notificationCount(t, s, 0)
+	again, created, dup, err := s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1004, int64(len(audio)))
+	if err != nil || again != id || created != 1001 || !dup {
+		t.Fatal("wrong repair identity", err)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil || string(contents) != string(audio) {
+		t.Fatal("file not repaired", err)
+	}
+	call, err := s.Call(ctx, 1, 1005)
+	if err != nil || call.VoicemailPlayedAt != 1002 || notificationCount(t, s, 0) != jobs {
+		t.Fatal("repair changed history", err)
+	}
+	if err = s.DeleteVoicemail(ctx, dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = s.SaveVoicemail(ctx, dir, audio, 1, "SYNTHETIC", 1000, 1006); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("deleted recording recreated", err)
+	}
+}

@@ -96,6 +96,24 @@ export function mergeMessages(current, incoming) {
   return [...map.values()].sort((a, b) => b.id - a.id)
 }
 
+// Re-read the visible pages through fresh server cursors. A disjoint first
+// page starts a new window so a burst of messages cannot leave a hidden gap.
+export async function refreshInboxPages(current, readPage, isCurrent) {
+  const first = await readPage(0)
+  const items = [...first.items]
+  let next = first.next_before
+  const pages = Math.ceil(current.length / 50)
+  const firstIDs = new Set(items.map((m) => m.id))
+  if (pages > 1 && current.some((m) => firstIDs.has(m.id))) {
+    for (let page = 1; page < pages && next && isCurrent(); page++) {
+      const older = await readPage(next)
+      items.push(...older.items)
+      next = older.next_before
+    }
+  }
+  return { items, next_before: next }
+}
+
 // Formatting comes from the explicit server policy; never unescape arbitrary
 // SMS text in the browser, or change the immutable raw body.
 export function messageText(message, raw = false) {

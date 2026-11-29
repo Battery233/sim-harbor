@@ -20,8 +20,16 @@ type AlertObservation struct {
 
 // Restart never guesses continuity through time when the app was not observing.
 func (s *Store) ResetAlertObservation(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE status_alert_monitors SET bad_since=0,good_since=0;UPDATE status_alert_jobs SET state='canceled',last_error='observation_restarted' WHERE state='pending'; UPDATE status_alert_monitors SET active=0 WHERE NOT EXISTS(SELECT 1 FROM status_alert_jobs j WHERE j.key=status_alert_monitors.key AND j.episode=status_alert_monitors.episode AND j.kind='fault' AND j.state='sent');`)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `UPDATE status_alert_monitors SET bad_since=0,good_since=0;UPDATE status_alert_jobs SET state='canceled',last_error='observation_restarted' WHERE state='pending'; UPDATE status_alert_monitors SET active=0 WHERE NOT EXISTS(SELECT 1 FROM status_alert_jobs j WHERE j.key=status_alert_monitors.key AND j.episode=status_alert_monitors.episode AND j.kind='fault' AND j.state='sent');`)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *Store) ObserveAlerts(ctx context.Context, input []AlertObservation, now int64) error {
 	tx, err := s.DB.BeginTx(ctx, nil)

@@ -1,6 +1,13 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { slotView, mergeMessages, messageText, hasFormattedText, wifiName } from './presentation.js'
+import {
+  slotView,
+  mergeMessages,
+  refreshInboxPages,
+  messageText,
+  hasFormattedText,
+  wifiName,
+} from './presentation.js'
 import { cardFilterOptions, messageSource } from './inbox-cards.js'
 import { multipartProgress } from './multipart-progress.js'
 import { createInboxDeletion } from './inbox-delete.js'
@@ -53,6 +60,7 @@ const state = ref(null),
   selected = ref(null)
 const cardFilter = ref(''),
   search = ref(''),
+  appliedSearch = ref(''),
   next = ref(0)
 const loading = ref(false),
   querying = ref(false),
@@ -218,14 +226,36 @@ async function loadState() {
 async function loadMessages(reset = false, more = false) {
   const version = generation,
     revision = ++messageRevision,
-    params = new URLSearchParams({ card: cardFilter.value, q: search.value.trim() })
-  if (more) params.set('before', next.value)
-  const data = await api('/messages?' + params)
-  if (version !== generation || revision !== messageRevision || stopped) return
-  items.value = reset ? data.items : mergeMessages(items.value, data.items)
-  if (reset || more || (!next.value && items.value.length <= 50)) next.value = data.next_before
-  if (selected.value)
-    selected.value = items.value.find((m) => m.id === selected.value.id) || selected.value
+    params = new URLSearchParams({ card: cardFilter.value, q: appliedSearch.value })
+  const isCurrent = () => version === generation && revision === messageRevision && !stopped
+  const readPage = (before) => {
+    if (before) params.set('before', before)
+    else params.delete('before')
+    return api('/messages?' + params)
+  }
+  const data = more
+    ? await readPage(next.value)
+    : await refreshInboxPages(reset ? [] : items.value, readPage, isCurrent)
+  if (!isCurrent()) return
+  items.value = more ? mergeMessages(items.value, data.items) : data.items
+  next.value = data.next_before
+  const id = selected.value?.id
+  if (!id) return
+  const listed = items.value.find((m) => m.id === id)
+  if (listed) {
+    selected.value = listed
+  } else {
+    // A notification may point outside the loaded pages or active search.
+    try {
+      const detail = await api('/messages/' + id)
+      if (isCurrent() && selected.value?.id === id) selected.value = detail
+    } catch (e) {
+      if (!isCurrent() || selected.value?.id !== id) return
+      if (e.status !== 404) throw e
+      closeMessage()
+      note.value = '这条短信已删除。'
+    }
+  }
 }
 async function refresh(reset = false, force = false) {
   if (stopped || (loading.value && !force)) return false
@@ -248,6 +278,9 @@ async function refresh(reset = false, force = false) {
   }
 }
 async function filter() {
+  appliedSearch.value = search.value.trim()
+  items.value = []
+  next.value = 0
   const version = ++generation
   loading.value = true
   try {
@@ -541,6 +574,9 @@ onUnmounted(() => {
                 }}条旧成功未记录日期，未计入统计。通知任务单独保存，推送失败不会丢失短信。
               </InfoTip>
             </h2>
+            <p v-if="state?.notification_init_retry" class="notice" role="status">
+              通知队列暂未启动，正在自动重试。
+            </p>
             <dl class="push-metrics">
               <div>
                 <dt>待推送</dt>
@@ -682,10 +718,12 @@ onUnmounted(() => {
           </p>
           <div v-if="!items.length" class="empty">
             <span class="empty-icon">✉</span>
-            <h3>{{ search || cardFilter !== '' ? '没有符合条件的短信' : '还没有收到短信' }}</h3>
+            <h3>
+              {{ appliedSearch || cardFilter !== '' ? '没有符合条件的短信' : '还没有收到短信' }}
+            </h3>
             <p class="muted">
               {{
-                search || cardFilter !== ''
+                appliedSearch || cardFilter !== ''
                   ? '试试其他检索条件。'
                   : '板子接入后，短信会在这里持续保存。'
               }}

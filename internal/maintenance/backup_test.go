@@ -270,3 +270,25 @@ func TestSnapshotCancellationCleansPartialAndDoesNotOverwrite(t *testing.T) {
 		t.Fatal("bad snapshot")
 	}
 }
+
+func TestBackupWithRelativeDataAndScratchPaths(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("scratch", 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "scratch")
+	s, err := store.Open("synthetic data/sim.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = BackupDirectory(ctx, "synthetic data", "archive.zip", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Inspect(ctx, "archive.zip"); err != nil {
+		t.Fatal(err)
+	}
+}

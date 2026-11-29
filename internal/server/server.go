@@ -69,6 +69,7 @@ type Server struct {
 	migrationBackup      *migrationBackup
 	migrationPreview     *migrationPreview
 	settingsGate         sync.Mutex
+	notificationRetrying atomic.Bool
 	notificationGate     sync.Mutex // Short task selection/result and ingestion coordination.
 	notificationSendGate sync.Mutex // Serialize dispatch with explicit deletion/mute only.
 	exportGate           sync.Mutex
@@ -407,6 +408,7 @@ func (s *Server) Handler() http.Handler {
 		state["voicemail_slots"] = slots
 		state["version"] = version.Version
 		state["bark_enabled"] = s.Config.BarkKey != ""
+		state["notification_init_retry"] = s.notificationRetrying.Load()
 		alerts, err := s.Store.StatusAlertSummary(r.Context())
 		if err != nil {
 			reply(w, 503, map[string]string{"error": "database_unavailable"})
@@ -654,10 +656,25 @@ func (s *Server) RunNotifications(ctx context.Context) {
 	if s.Config.BarkKey == "" {
 		return
 	}
-	if err := s.Store.ResetAlertObservation(ctx); err != nil {
+	for delay := time.Second; ; delay = min(delay*2, time.Minute) {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.Store.ResetAlertObservation(ctx); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		s.notificationRetrying.Store(true)
 		s.Logs.Record("status_alert_observation_failed", diagnostics.Fields{})
-		return
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
 	}
+	s.notificationRetrying.Store(false)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	lastObserve := time.Time{}

@@ -147,3 +147,46 @@ func TestSlowPushDoesNotBlockCallOrRecordingIngress(t *testing.T) {
 		})
 	}
 }
+
+func TestNotificationStartupRecoversAndDrainsQueue(t *testing.T) {
+	s := httpFixture(t, func(c *config.Config) {
+		c.BarkKey = "SYNTHETIC-KEY"
+		c.BarkBaseURL = "https://bark.example.invalid"
+		c.PublicURL = "https://example.invalid"
+	})
+	received := make(chan struct{}, 1)
+	s.client.Transport = waitingPushTransport(func(*http.Request) (*http.Response, error) {
+		received <- struct{}{}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200}`))}, nil
+	})
+	event := protocol.Event{DeviceID: s.Config.DeviceID, Type: 501, Slot: 1, Phone: "TEST", Body: "SYNTHETIC", SMSTS: 1000}
+	raw, _ := json.Marshal(event)
+	if err := s.Store.Ingest(t.Context(), event, raw, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec("PRAGMA query_only=ON"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.RunNotifications(ctx) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !s.notificationRetrying.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("missing startup retry")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := s.Store.DB.Exec("PRAGMA query_only=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queue did not resume")
+	}
+	if s.notificationRetrying.Load() {
+		t.Fatal("retry flag remained set")
+	}
+}

@@ -4,10 +4,8 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -123,8 +121,7 @@ func validateRecordingArchive(ctx context.Context, v *validated, files []*zip.Fi
 		}
 	}
 	// Verify the manifest covers every active index and never resurrects a deleted recording.
-	uri := url.URL{Scheme: "file", Path: v.database, RawQuery: "mode=ro&immutable=1&_pragma=trusted_schema%28OFF%29"}
-	db, e := sql.Open("sqlite", uri.String())
+	db, e := openBackupSnapshot(v.database)
 	if e != nil {
 		return e
 	}
