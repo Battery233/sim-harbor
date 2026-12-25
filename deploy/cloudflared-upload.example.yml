@@ -6,6 +6,7 @@ credentials-file: /etc/cloudflared/tunnel.private.json
 ingress:
   - hostname: upload.example.invalid
     path: ^/api/voicemail/amr/[0-9a-f]{32,64}$
+    # With deploy/compose.upload.yaml use http://127.0.0.1:18881 (SIM_UPLOAD_PORT).
     service: http://127.0.0.1:18880
     originRequest:
       access:
@@ -13,5 +14,5 @@ ingress:
   - service: http_status:404
 # At the edge: require HTTPS; allow no interactive Access or bot challenge here.
 # Do not rewrite the path, strip query parameters, or log complete upload URLs.
-# SIMHarbor accepts POST uploads only; other methods still require management auth.
+# The dedicated listener accepts upload POST requests only.
 # Set voicemail_proxy_cidrs to the connector's actual peer IP as seen by the app.

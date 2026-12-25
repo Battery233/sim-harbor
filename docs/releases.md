@@ -1,6 +1,14 @@
 # 版本升级与维护
 
-本文说明 v1.1.9 的安装、升级和回退，Docker 镜像标签为 `ghcr.io/battery233/sim-harbor:1.1.9`。版本发布流程见[维护者发布指南](publishing.md)。应用在管理 API `/api/state` 和健康接口 `/api/health` 返回 `version`，用于核对实际运行版本；默认需要管理凭据，显式跳过时由外层认证保护。直接请求受保护的健康接口返回 401，不等于容器不健康。
+本文说明 v1.2.0 的安装、升级和回退，Docker 镜像标签为 `ghcr.io/battery233/sim-harbor:1.2.0`。版本发布流程见[维护者发布指南](publishing.md)。应用在管理 API `/api/state` 和健康接口 `/api/health` 返回 `version`，用于核对实际运行版本；默认需要管理凭据，显式跳过时由外层认证保护。直接请求受保护的健康接口返回 401，不等于容器不健康。
+
+## 从 v1.1.9 升级到 v1.2.0
+
+沿用 schema 21、原数据卷、私有配置和备份格式 1 / 2。按[切换流程](#3-核对配置并切换)更新镜像，重建 sim 服务后刷新网页。完整变更见[更新记录](../CHANGELOG.md#120)。
+
+- **录音接收**。升级保留原开关、卡槽及地址。已使用公网录音时，升级前在“录音配置”核对目标卡槽和地址中唯一的 `slot={{slot}}`，再读取板子设置核对完整地址。修改后保存并重启应用，按页面确认同步到板子。局域网旧设备可省略卡槽。新上传自动检查帧结构及分段，详见[公网录音接收](voicemail.md#公网录音接收)。
+- **独立入口**。只换镜像时继续共用原 HTTP 端口。需要分开转发时按[独立录音入口](deployment-docker.md#独立录音入口)追加覆盖，并同步调整录音代理目标。回退到 v1.1.9 时撤下该覆盖并恢复原代理目标。
+- **资源与推送**。新版基础 Compose 为 sim 设置 0.5 核 CPU 和 180 MiB Go 软内存目标。保留旧 Compose 时可合并这两项。HTTP 连接限制和写入前磁盘检查随程序生效。Bark 资源推送沿用“系统配置 → 业务选项 → 持续异常与恢复提醒”，阈值见[资源保护与告警](deployment-docker.md#资源保护与告警)。
 
 ## 从 v1.1.8 升级到 v1.1.9
 
@@ -96,9 +104,9 @@
 
 ```sh
 git fetch origin --tags
-git checkout --detach v1.1.9
-docker build --platform linux/amd64 -t sim-harbor:1.1.9 .
-docker image inspect sim-harbor:1.1.9 --format '{{.Os}}/{{.Architecture}}'
+git checkout --detach v1.2.0
+docker build --platform linux/amd64 -t sim-harbor:1.2.0 .
+docker image inspect sim-harbor:1.2.0 --format '{{.Os}}/{{.Architecture}}'
 ```
 
 需要构建指定提交时，检出对应提交并记录 SHA，便于追溯源码与镜像。
@@ -108,8 +116,8 @@ docker image inspect sim-harbor:1.1.9 --format '{{.Os}}/{{.Architecture}}'
 从 GHCR 拉取：
 
 ```sh
-docker pull ghcr.io/battery233/sim-harbor:1.1.9
-docker buildx imagetools inspect ghcr.io/battery233/sim-harbor:1.1.9
+docker pull ghcr.io/battery233/sim-harbor:1.2.0
+docker buildx imagetools inspect ghcr.io/battery233/sim-harbor:1.2.0
 ```
 
 确认包含目标架构。生产环境可进一步固定镜像清单摘要，使升级和回退目标可追溯。私有包使用具备 `read:packages` 权限的凭据在主机私密登录。
@@ -118,7 +126,7 @@ docker buildx imagetools inspect ghcr.io/battery233/sim-harbor:1.1.9
 
 下面沿用[Docker 安装](deployment-docker.md)中的项目名 `sim` 与 `deploy/site.private.yaml`。既有实例按实际参数操作，保留原项目名、全部覆盖文件、端口、数据卷和数据目录。已有 `deploy/release.private.yaml` 时，该文件始终放在最后。
 
-各版本升级小节说明相应版本的兼容性，其中镜像、页面名称和 ZIP 能力属于对应版本。升级当前版本先看[从 v1.1.8 升级到 v1.1.9](#从-v118-升级到-v119)，较早版本还需核对途经的迁移边界；不需要逐个部署中间版本。下方通用操作示例统一使用 `1.1.9`，逐条执行，任何一步失败后停止并保留现场。
+各版本升级小节说明相应版本的兼容性，其中镜像、页面名称和 ZIP 能力属于对应版本。升级当前版本先看[从 v1.1.9 升级到 v1.2.0](#从-v119-升级到-v120)，较早版本还需核对途经的迁移边界；不需要逐个部署中间版本。下方通用操作示例统一使用 `1.2.0`，逐条执行，任何一步失败后停止并保留现场。
 
 ### 从 v1.1.0 或候选版升级到 v1.1.1
 
@@ -198,7 +206,7 @@ v1.0.4 增加[允许分片时间差的组装](protocol-notes.md#允许分片时�
 ```yaml
 services:
   sim:
-    image: sim-harbor:1.1.9
+    image: sim-harbor:1.2.0
 ```
 
 使用 GHCR 时将 image 换成已验证的完整镜像引用。这个文件集中设置发布镜像，端口、配置、数据挂载与运行策略沿用原文件。旧私有文件若固定了 `sim:旧版本`，本文件必须放在最后以使新镜像生效。
@@ -212,7 +220,7 @@ docker compose --env-file .env -p sim \
 
 docker compose --env-file .env -p sim \
   -f compose.yaml -f deploy/site.private.yaml -f deploy/release.private.yaml \
-  up -d --no-build --pull never --wait --wait-timeout 60
+  up -d --no-build --pull never --wait --wait-timeout 60 sim
 
 docker compose --env-file .env -p sim \
   -f compose.yaml -f deploy/site.private.yaml -f deploy/release.private.yaml ps
@@ -224,7 +232,7 @@ docker compose --env-file .env -p sim \
 
 ### 4. 升级验收
 
-- 容器健康、镜像版本/架构正确；网页或已认证 API 的 `version` 为 `1.1.9`。
+- 容器健康、镜像版本/架构正确；网页或已认证 API 的 `version` 为 `1.2.0`。
 - 数据目录、卷、HTTP/TCP 端口及私有配置未意外变化；历史、卡名称、备注和推送开关保持。
 - 板子重连后查询新鲜状态，确认当前会话、两卡身份和注册情况。
 - 自然到达的短信能入库，按卡通知和点击链接正常；如需 Bark 连接测试，由操作者确认执行。
@@ -256,6 +264,6 @@ docker system df
 
 ## 公网录音配置的兼容性
 
-公网录音入口从 v1.1.1-rc.4 起支持，不包含在 rc.3 及更早镜像中。容量提醒去重进度单独保存在数据目录的 `voicemail-capacity.private.json`；v1.1.2 起另在数据库记录可查询的容量任务历史，随 ZIP 保存。rc.4 使用 schema 19，rc.5 与正式版 v1.1.1 使用 schema 20，v1.1.2～v1.1.9 使用 schema 21；旧配置缺少新字段时沿用局域网 HTTP，保留地址、令牌、卡槽、设备白名单和既有开关，无需为升级修改配置或板子。
+公网录音入口从 v1.1.1-rc.4 起支持，不包含在 rc.3 及更早镜像中。容量提醒去重进度单独保存在数据目录的 `voicemail-capacity.private.json`；v1.1.2 起另在数据库记录可查询的容量任务历史，随 ZIP 保存。rc.4 使用 schema 19，rc.5 与正式版 v1.1.1 使用 schema 20，v1.1.2～v1.2.0 使用 schema 21；旧配置缺少新字段时沿用局域网 HTTP，保留地址、令牌、卡槽、设备白名单和既有开关，公网地址按[卡槽要求](voicemail.md#公网录音接收)核对。
 
 主动选择公网模式后，配置可能包含 `voicemail_upload_mode`、`voicemail_proxy_cidrs`、`voicemail_max_storage_mib`，rc.3 及更早版本采用严格字段校验，不能直接读取这些字段。回退前保留最新配置与录音目录，在新版先关闭应用录音接收并重启，按需另行停用板子；准备独立的旧版兼容私有配置，移除上述三个字段，并清空公网 `voicemail_amr_url`（旧版只接受局域网 HTTP）。不要把公网模式直接切回局域网但保留 HTTPS 地址后保存。配置兼容不能替代数据库兼容：从 rc.5 或 v1.1.1 及后续版本回退到 schema 19 的旧程序，还必须使用兼容旧版的升级前数据库；schema 19 也不能交给已发布的 v1.0.4。核对后再按原项目和 Compose 文件操作，不自动回退或删除录音。

@@ -53,11 +53,12 @@ const selectedMode = computed({
     voicemailConsent.value = false
   },
 })
+const slotTemplate = '{{slot}}'
 const missingPublicSlot = computed(() => {
   if (selectedMode.value !== 'public' || !values.value.voicemail_amr_url) return false
   try {
     const slots = new URL(values.value.voicemail_amr_url).searchParams.getAll('slot')
-    return slots.length !== 1 || slots[0] !== '{{slot}}'
+    return slots.length !== 1 || slots[0] !== slotTemplate
   } catch {
     return true
   }
@@ -140,7 +141,7 @@ function fillVoicemailURL() {
   const token = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
   const origin =
     selectedMode.value === 'public' ? 'https://upload.example.com' : 'http://192.168.31.x:18880'
-  values.value.voicemail_amr_url = `${origin}/api/voicemail/amr/${token}?slot={{slot}}&start={{telStartTs}}&phone={{phNum|$urlEncode()}}`
+  values.value.voicemail_amr_url = `${origin}/api/voicemail/amr/${token}?slot=${slotTemplate}&start={{telStartTs}}&phone={{phNum|$urlEncode()}}`
   voicemailConsent.value = false
 }
 function adopt(data) {
@@ -536,7 +537,7 @@ onUnmounted(() => {
                   "
               /></label>
               <p v-if="missingPublicSlot" class="notice">
-                请核对上传地址的卡槽参数，建议使用 <code v-pre>slot={{ slot }}</code
+                请核对上传地址的卡槽参数，建议使用 <code>slot={{ slotTemplate }}</code
                 >。缺少卡槽、重复传入或卡槽未选中时，公网录音会被拒收。
               </p>
               <button v-if="!values.voicemail_amr_url" type="button" @click="fillVoicemailURL">

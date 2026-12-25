@@ -85,10 +85,10 @@ flowchart LR
 
 ## 版本与开发
 
-当前版本为 **1.1.9**。本版修复 Bark 通知启动重试、收件箱分页刷新和缺失录音重传，改进停服备份写入及录音角标刷新。完整变更见[更新记录](CHANGELOG.md#119)。
+当前版本为 **1.2.0**。本版支持独立录音上传入口和 Compose 网桥，增加录音帧与卡槽校验、资源限制及 Bark 运行提醒。完整变更见[更新记录](CHANGELOG.md#120)。
 
-从 v1.1.2～v1.1.8 升级继续使用 **schema 21**、原配置及两种备份格式。从 v1.1.1 首次升级会自动迁移至 schema 21，回退需使用兼容的升级前副本。见[升级说明](docs/releases.md#从-v118-升级到-v119)与[数据维护](docs/data-maintenance.md)。
+从 v1.1.2～v1.1.9 升级继续使用 **schema 21**、原配置及两种备份格式。从 v1.1.1 首次升级会自动迁移至 schema 21，回退需使用兼容的升级前副本。见[升级说明](docs/releases.md#从-v119-升级到-v120)与[数据维护](docs/data-maintenance.md)。
 
-Docker 镜像标签：`ghcr.io/battery233/sim-harbor:1.1.9`。从 v1.0.4 或更早版本升级，还需核对[数据库兼容性](docs/releases.md#已有实例升级)。
+Docker 镜像标签：`ghcr.io/battery233/sim-harbor:1.2.0`。从 v1.0.4 或更早版本升级，还需核对[数据库兼容性](docs/releases.md#已有实例升级)。
 
 开发和检查命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。依赖版本见 [go.mod](go.mod)、[前端锁文件](web/package-lock.json)和 [Dockerfile](Dockerfile)。项目尚未提供许可证；复用与分发请先联系维护者，第三方依赖适用各自许可。
