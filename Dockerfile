@@ -6,7 +6,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm test && npm run build
 
-FROM golang:1.26.12-alpine3.23 AS backend
+FROM golang:1.26.12-alpine3.25 AS backend
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
