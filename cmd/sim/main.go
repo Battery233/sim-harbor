@@ -84,9 +84,37 @@ func run() bool {
 	var restart atomic.Bool
 	app.Settings = settings
 	app.Restart = func() { restart.Store(true); cancel() }
-	httpServer := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	var wg sync.WaitGroup
-	wg.Add(6)
+	var servers []*http.Server
+	startHTTP := func(listener net.Listener, handler http.Handler, connections int) {
+		srv := &http.Server{
+			Handler: handler, MaxHeaderBytes: 32 << 10,
+			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+			WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second,
+			ConnState: app.ConnectionLimit(connections),
+		}
+		servers = append(servers, srv)
+		wg.Go(func() {
+			if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
+				logs.Record("http_listener_failed", diagnostics.Fields{})
+				cancel()
+			}
+		})
+	}
+	if addr := os.Getenv("SIM_UPLOAD_ADDR"); addr != "" {
+		uploadListener, err := net.Listen("tcp", addr)
+		if err != nil {
+			logs.Record("http_listener_failed", diagnostics.Fields{})
+			os.Exit(1)
+		}
+		defer uploadListener.Close()
+		startHTTP(uploadListener, app.UploadHandler(), 12)
+		startHTTP(httpListener, app.ManagementHandler(), 64)
+	} else {
+		startHTTP(httpListener, app.Handler(), 64)
+	}
+	wg.Go(func() { app.RunResourceAlerts(ctx) })
+	wg.Add(5)
 	go func() { defer wg.Done(); app.RunBackups(ctx) }()
 	go func() {
 		defer wg.Done()
@@ -98,18 +126,17 @@ func run() bool {
 	go func() { defer wg.Done(); logs.RunRetention(ctx) }()
 	go func() { defer wg.Done(); app.RunNotifications(ctx) }()
 	go func() { defer wg.Done(); app.RunStatusRefresh(ctx) }()
-	go func() {
-		defer wg.Done()
-		if e := httpServer.Serve(httpListener); e != nil && e != http.ErrServerClosed {
-			logs.Record("http_listener_failed", diagnostics.Fields{})
-			cancel()
-		}
-	}()
 	logs.Record("service_started", diagnostics.Fields{})
 	<-ctx.Done()
 	shutdown, finish := context.WithTimeout(context.Background(), 5*time.Second)
 	defer finish()
-	httpServer.Shutdown(shutdown)
+	for _, srv := range servers {
+		wg.Go(func() {
+			if err := srv.Shutdown(shutdown); err != nil {
+				srv.Close()
+			}
+		})
+	}
 	wg.Wait()
 	logs.Record("service_stopped", diagnostics.Fields{})
 	return restart.Load()

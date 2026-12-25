@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Battery233/sim-harbor/internal/fileops"
 	"github.com/Battery233/sim-harbor/internal/maintenance"
 	"github.com/Battery233/sim-harbor/internal/store"
 	"golang.org/x/sys/unix"
@@ -553,12 +554,12 @@ func (s *Server) backupSpaceLocked(ctx context.Context, b *backupRepository, fil
 	if len(files) >= backupFileLimit || used+estimate+(32<<20) > b.limit {
 		return errBackupStorage
 	}
-	var stat unix.Statfs_t
-	if err := unix.Statfs(b.root.Name(), &stat); err != nil {
+	available, err := fileops.AvailableBytes(b.root.Name())
+	if err != nil {
 		return err
 	}
 	// Snapshot and ZIP coexist. Leave a margin for growth and the running service.
-	if uint64(stat.Bavail)*uint64(stat.Bsize) < uint64(2*estimate+(96<<20)) {
+	if available < uint64(2*estimate+fileops.DataReserve) {
 		return errBackupSpace
 	}
 	return nil

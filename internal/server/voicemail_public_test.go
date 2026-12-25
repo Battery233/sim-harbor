@@ -53,9 +53,9 @@ func TestVoicemailPublicConcurrencyAndBodyLimit(t *testing.T) {
 		}
 	}()
 	for range 2 {
-		body := &gatedVoicemailBody{Reader: strings.NewReader("#!AMR\nSYNTHETIC"), started: make(chan struct{}), release: make(chan struct{})}
+		body := &gatedVoicemailBody{Reader: strings.NewReader("#!AMR\n\x04SYNTHETIC-NB"), started: make(chan struct{}), release: make(chan struct{})}
 		bodies = append(bodies, body)
-		r := httptest.NewRequest("POST", path, nil)
+		r := httptest.NewRequest("POST", path+"?slot=1", nil)
 		r.RemoteAddr = "127.0.0.1:9"
 		r.Body = body
 		finished := make(chan int, 1)
@@ -67,7 +67,7 @@ func TestVoicemailPublicConcurrencyAndBodyLimit(t *testing.T) {
 			t.Fatal("upload did not read body")
 		}
 	}
-	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\nSYNTHETIC"), 10, "127.0.0.1:9"); w.Code != 429 {
+	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\n\x04SYNTHETIC-NB"), 10, "127.0.0.1:9"); w.Code != 429 {
 		t.Fatal("third active body accepted", w.Code)
 	}
 	// The deferred drain verifies release before the store is closed.
@@ -76,7 +76,7 @@ func TestVoicemailPublicConcurrencyAndBodyLimit(t *testing.T) {
 func TestVoicemailPublicRejectsOversizeAndUnauthenticatedBodies(t *testing.T) {
 	s, _ := fixture(t, 1, publicRecording)
 	for _, peer := range []string{"203.0.113.1:9", "127.0.0.1:9"} {
-		body := &gatedVoicemailBody{Reader: strings.NewReader("#!AMR\nSYNTHETIC"), started: make(chan struct{}), release: make(chan struct{})}
+		body := &gatedVoicemailBody{Reader: strings.NewReader("#!AMR\n\x04SYNTHETIC-NB"), started: make(chan struct{}), release: make(chan struct{})}
 		close(body.release)
 		r := httptest.NewRequest("POST", "http://internal/api/voicemail/amr/"+strings.Repeat("cd", 16), nil)
 		r.Body = body
@@ -99,9 +99,9 @@ func TestVoicemailPublicRejectsOversizeAndUnauthenticatedBodies(t *testing.T) {
 }
 
 func publicRecording(c *config.Config) {
-	enableVoicemail(c, strings.Repeat("ab", 16), 1)
+	enableVoicemail(c, strings.Repeat("ab", 16), 1, 2)
 	c.VoicemailUploadMode = "public"
-	c.VoicemailAMRURL = "https://upload.example.com/api/voicemail/amr/" + strings.Repeat("ab", 16)
+	c.VoicemailAMRURL = "https://upload.example.com/api/voicemail/amr/" + strings.Repeat("ab", 16) + "?slot={{slot}}"
 	c.Environment = "cloud"
 	c.AdminToken = strings.Repeat("T", 32)
 }
@@ -109,7 +109,7 @@ func publicRecording(c *config.Config) {
 func TestVoicemailPublicProxyTokenAndMetadata(t *testing.T) {
 	s, _ := fixture(t, 1, publicRecording)
 	upload := func(peer, token string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "http://internal/api/voicemail/amr/"+token+"?slot=1&start=1700000000&phone=SYNTHETIC", strings.NewReader("#!AMR\nSYNTHETIC"))
+		r := httptest.NewRequest("POST", "http://internal/api/voicemail/amr/"+token+"?slot=1&start=1700000000&phone=SYNTHETIC", strings.NewReader("#!AMR\n\x04SYNTHETIC-NB"))
 		r.RemoteAddr = peer
 		r.Header.Set("X-Forwarded-For", "127.0.0.1")
 		r.Header.Set("CF-Connecting-IP", "127.0.0.1")
@@ -158,7 +158,7 @@ func TestVoicemailPublicReverseProxyPreservesPathAndQuery(t *testing.T) {
 	target, _ := url.Parse(origin.URL)
 	proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
 	defer proxy.Close()
-	resp, err := http.Post(proxy.URL+"/api/voicemail/amr/"+strings.Repeat("ab", 16)+"?slot=2&start=1700000001&phone=SYNTHETIC-PROXY", "audio/amr", strings.NewReader("#!AMR\nSYNTHETIC"))
+	resp, err := http.Post(proxy.URL+"/api/voicemail/amr/"+strings.Repeat("ab", 16)+"?slot=2&start=1700000001&phone=SYNTHETIC-PROXY", "audio/amr", strings.NewReader("#!AMR\n\x04SYNTHETIC-NB"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +177,11 @@ func TestVoicemailPublicReverseProxyPreservesPathAndQuery(t *testing.T) {
 func TestVoicemailPublicLimitsAndCapacity(t *testing.T) {
 	s, _ := fixture(t, 1, publicRecording)
 	for i := range 10 {
-		if w := postVoicemail(s, strings.Repeat("ef", 16), []byte("#!AMR\nSYNTHETIC"), int64(i), "127.0.0.1:9"); w.Code != 401 {
+		if w := postVoicemail(s, strings.Repeat("ef", 16), []byte("#!AMR\n\x04SYNTHETIC-NB"), int64(i), "127.0.0.1:9"); w.Code != 401 {
 			t.Fatal("unexpected token response", w.Code)
 		}
 	}
-	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\nSYNTHETIC"), 10, "127.0.0.1:9"); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\n\x04SYNTHETIC-NB"), 10, "127.0.0.1:9"); w.Code != 429 || w.Header().Get("Retry-After") == "" {
 		t.Fatal("public flood not bounded", w.Code)
 	}
 	var limiter voicemailIngress
@@ -214,7 +214,7 @@ func TestVoicemailPublicLimitsAndCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\nSYNTHETIC"), 10, "127.0.0.1:9"); w.Code != 507 {
+	if w := postVoicemail(s, strings.Repeat("ab", 16), []byte("#!AMR\n\x04SYNTHETIC-NB"), 10, "127.0.0.1:9"); w.Code != 507 {
 		t.Fatal("capacity overflow accepted", w.Code)
 	}
 	var count int

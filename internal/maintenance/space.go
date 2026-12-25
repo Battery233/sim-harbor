@@ -1,15 +1,16 @@
 package maintenance
 
 import (
+	"github.com/Battery233/sim-harbor/internal/fileops"
 	"golang.org/x/sys/unix"
 )
 
 func requireSpace(path string, need int64) error {
-	var st unix.Statfs_t
-	if err := unix.Statfs(path, &st); err != nil {
+	free, err := fileops.AvailableBytes(path)
+	if err != nil {
 		return err
 	}
-	if need < 0 || uint64(st.Bavail)*uint64(st.Bsize) < uint64(need) {
+	if need < 0 || free < uint64(need) {
 		return unix.ENOSPC
 	}
 	return nil

@@ -184,6 +184,13 @@ func writeRecording(dataDir, name string, audio []byte) error {
 	if !st.IsDir() {
 		return os.ErrInvalid
 	}
+	free, err := fileops.AvailableBytes(dir)
+	if err != nil {
+		return err
+	}
+	if free < fileops.DataReserve+uint64(len(audio)) {
+		return &VoicemailCapacityError{Reason: "disk"}
+	}
 	f, err := os.CreateTemp(dir, ".upload-*.partial")
 	if err != nil {
 		return err

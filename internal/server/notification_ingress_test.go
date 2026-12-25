@@ -81,7 +81,7 @@ func TestSlowPushDoesNotBlockCallOrRecordingIngress(t *testing.T) {
 				t.Fatal("synthetic push did not start")
 			}
 			for _, canceled := range []bool{false, false, true} {
-				r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/voicemail/amr/"+token, bytes.NewBufferString("#!AMR\nSYNTHETIC"))
+				r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/voicemail/amr/"+token+"?slot=1", bytes.NewBufferString("#!AMR\n\x04SYNTHETIC-NB"))
 				r.RemoteAddr = "127.0.0.1:9"
 				if canceled {
 					c, stop := context.WithCancel(ctx)

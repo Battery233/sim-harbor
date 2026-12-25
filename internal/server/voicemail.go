@@ -8,7 +8,9 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,33 @@ func voicemailUploadPath(path string) bool {
 	}
 	token := strings.TrimPrefix(path, prefix)
 	return !strings.Contains(token, "/") && voicemailTokenPattern.MatchString(token)
+}
+
+// UploadHandler has no management mux, static file handler or redirects.
+func (s *Server) UploadHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.traffic.requests.Add(1)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method != http.MethodPost || !voicemailUploadPath(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		s.serveUpload(w, r)
+	})
+}
+
+func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
+	s.traffic.uploads.Add(1)
+	if r.URL.RawPath != "" || len(r.URL.RawQuery) > 2048 {
+		http.NotFound(w, r)
+		return
+	}
+	if !sameOrigin(r) {
+		reply(w, 403, map[string]string{"error": "origin_rejected"})
+		return
+	}
+	s.receiveVoicemail(w, r)
 }
 
 func (s *Server) receiveVoicemail(w http.ResponseWriter, r *http.Request) {
@@ -59,18 +88,30 @@ func (s *Server) receiveVoicemail(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]string{"error": "voicemail_upload_rejected"})
 		return
 	}
-	audio, slot, phone, start, problem := readVoicemailUpload(r)
+	slot, start, phone, problem := voicemailQuery(r)
 	if problem != "" {
 		s.recordVoicemailRejection("media_rejected")
 		reply(w, 400, map[string]string{"error": problem})
 		return
 	}
-	s.notificationGate.Lock()
-	defer s.notificationGate.Unlock()
+	// Older LAN boards may omit slot. Public uploads must identify a selected slot.
+	if (slot != 0 || public) && !slices.Contains(s.Config.VoicemailSlots, slot) {
+		s.recordVoicemailRejection("slot_rejected")
+		reply(w, 403, map[string]string{"error": "voicemail_slot_rejected"})
+		return
+	}
+	audio, problem := readVoicemailUpload(w, r)
+	if problem != "" {
+		s.recordVoicemailRejection("media_rejected")
+		reply(w, 400, map[string]string{"error": problem})
+		return
+	}
 	limit := int64(0)
 	if public {
 		limit = s.Config.VoicemailStorageLimit()
 	}
+	s.notificationGate.Lock()
+	defer s.notificationGate.Unlock()
 	mediaID, createdAt, duplicate, err := s.Store.SaveVoicemail(r.Context(), s.Config.DataDir, audio, slot, phone, start, time.Now().Unix(), limit)
 	if errors.Is(err, store.ErrVoicemailCapacity) {
 		reason := "bytes"
@@ -109,34 +150,42 @@ func (s *Server) voicemailSourceOK(r *http.Request) bool {
 	return s.Config.Allows(&net.TCPAddr{IP: ip, Port: 1})
 }
 
-func readVoicemailUpload(r *http.Request) ([]byte, int, string, int64, string) {
-	slot, start, phone, problem := voicemailQuery(r)
-	if problem != "" {
-		return nil, slot, "", start, problem
+func readVoicemailUpload(w http.ResponseWriter, r *http.Request) ([]byte, string) {
+	const maxRequest = maxVoicemailBytes + 64*1024
+	const rejected = "voicemail_media_rejected"
+	if r.ContentLength > maxRequest {
+		return nil, rejected
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, maxVoicemailBytes+64*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	var audio []byte
 	if err == nil && strings.HasPrefix(media, "multipart/") {
-		reader, readErr := r.MultipartReader()
-		if readErr != nil {
-			return nil, slot, "", start, "voicemail_media_rejected"
+		reader, err := r.MultipartReader()
+		if err != nil {
+			return nil, rejected
 		}
-		audio, problem = firstAMRPart(reader)
+		audio, problem := firstAMRPart(reader)
 		if problem != "" {
-			return nil, slot, "", start, problem
+			return nil, problem
 		}
-	} else {
-		audio, err = io.ReadAll(io.LimitReader(r.Body, maxVoicemailBytes+1))
-		if err != nil || !recording.ValidAudio(audio) {
-			return nil, slot, "", start, "voicemail_media_rejected"
+		// Include trailing fields and chunked bodies in the total request budget.
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return nil, rejected
 		}
+		return audio, ""
 	}
-	return audio, slot, phone, start, ""
+	audio, err := io.ReadAll(io.LimitReader(r.Body, maxVoicemailBytes+1))
+	if err != nil || !recording.ValidUpload(audio) {
+		return nil, rejected
+	}
+	return audio, ""
 }
 
 func voicemailQuery(r *http.Request) (int, int64, string, string) {
-	slotText := r.URL.Query().Get("slot")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["slot"]) > 1 || len(query["phone"]) > 1 || len(query["start"]) > 1 {
+		return 0, 0, "", "voicemail_media_rejected"
+	}
+	slotText := query.Get("slot")
 	slot := 0
 	if slotText != "" {
 		n, err := strconv.Atoi(slotText)
@@ -145,7 +194,7 @@ func voicemailQuery(r *http.Request) (int, int64, string, string) {
 		}
 		slot = n
 	}
-	startText := r.URL.Query().Get("start")
+	startText := query.Get("start")
 	var start int64
 	if startText != "" {
 		n, err := strconv.ParseInt(startText, 10, 64)
@@ -154,7 +203,7 @@ func voicemailQuery(r *http.Request) (int, int64, string, string) {
 		}
 		start = n
 	}
-	phone := strings.TrimSpace(r.URL.Query().Get("phone"))
+	phone := strings.TrimSpace(query.Get("phone"))
 	if len(phone) > 128 || strings.ContainsAny(phone, "\x00\r\n") {
 		return slot, start, "", "voicemail_media_rejected"
 	}
@@ -162,29 +211,37 @@ func voicemailQuery(r *http.Request) (int, int64, string, string) {
 }
 
 func firstAMRPart(reader *multipart.Reader) ([]byte, string) {
-	var fallback []byte
-	for {
+	var fallback, media []byte
+	for count := 0; ; count++ {
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
+		if err != nil || count >= 16 {
 			return nil, "voicemail_media_rejected"
+		}
+		if media != nil {
+			if _, err := io.Copy(io.Discard, part); err != nil {
+				return nil, "voicemail_media_rejected"
+			}
+			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(part, maxVoicemailBytes+1))
 		part.Close()
 		if err != nil || len(data) > maxVoicemailBytes {
 			return nil, "voicemail_media_rejected"
 		}
-		if !recording.ValidAudio(data) {
+		if !recording.ValidUpload(data) {
 			continue
 		}
 		if part.FormName() == "media" {
-			return data, ""
-		}
-		if fallback == nil {
+			media = data
+		} else if fallback == nil {
 			fallback = data
 		}
+	}
+	if media != nil {
+		return media, ""
 	}
 	if fallback == nil {
 		return nil, "voicemail_media_rejected"

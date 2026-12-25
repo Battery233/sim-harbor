@@ -1,0 +1,11 @@
+# Optional overlay for a host-side HTTPS proxy. Publish neither HTTP port publicly.
+services:
+  sim:
+    environment:
+      SIM_UPLOAD_ADDR: "0.0.0.0:8081"
+    ports:
+      - "127.0.0.1:${SIM_UPLOAD_PORT:-18881}:8081"
+    networks: [sim-only]
+networks:
+  sim-only:
+    driver: bridge

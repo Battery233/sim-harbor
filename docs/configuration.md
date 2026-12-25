@@ -50,11 +50,11 @@
 | `device_timezone` | 板子时间解释与限额时区，默认 `Asia/Shanghai` |
 | `stale_seconds` | 最近上报超过此时限视为不新鲜，示例 345 秒 |
 | `incoming_text_escapes` | 可选的正文转义显示兼容；原文与导出保留原始内容 |
-| `status_alerts_enabled` | 持续异常与恢复提醒，需 Bark 可用 |
+| `status_alerts_enabled` | 持续异常与恢复提醒，也控制[资源告警](deployment-docker.md#资源保护与告警)，需 Bark 可用 |
 | `voicemail_enabled` | 留言开关，默认关闭。开启需网页二次确认并重启；应用和板子选项集中在“录音配置”，板子参数另行确认下发。见[留言](voicemail.md) |
-| `voicemail_slots` | 应用播放接通提示语、等待提醒及板子设置操作使用的卡槽，取 1 和/或 2；板子自动接听需另行配置，不随本字段自动改变 |
+| `voicemail_slots` | 应用接收录音、播放接通提示语、等待提醒及板子设置操作使用的卡槽，取 1 和/或 2；板子自动接听需另行配置，不随本字段自动改变 |
 | `voicemail_tts` | 接通后由 Harbor 用 TCP `telstarttts` 播放一次的提示音，最长 274 个字符。启用确认不把这段文字写成板子预设 |
-| `voicemail_amr_url` | 板子可访问的完整上传地址；路径令牌就是上传凭据，无单独令牌字段 |
+| `voicemail_amr_url` | 板子可访问的完整上传地址；公网请求必须含唯一且已选的卡槽，模板使用 `slot={{slot}}`；路径令牌就是上传凭据，无单独令牌字段 |
 | `voicemail_upload_mode` | v1.1.1-rc.4 起支持：缺省或 `lan` 为局域网 HTTP，`public` 为经受控代理的公网 HTTPS；独立于 `environment` |
 | `voicemail_proxy_cidrs` | 公网模式允许的代理 IP，最多 16 个单 IP `/32` 或 `/128`，只接受私网或回环地址；缺省只信任 `127.0.0.1/32` 和 `::1/128`，显式填写后替代默认值 |
 | `voicemail_max_storage_mib` | 公网录音目录容量上限，缺省 512 MiB，可设 16～65536；达到容量或 10000 条索引上限时拒收新文件，不自动清理；已配置 Bark 时，达到一半及其后每增加 32 MiB 提醒 |

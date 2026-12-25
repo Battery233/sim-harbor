@@ -78,6 +78,7 @@ type Server struct {
 	greetingSent         map[string]time.Time
 	wg                   sync.WaitGroup
 	client               *http.Client
+	traffic              trafficCounters
 	voicemailIngress     voicemailIngress
 	voicemailRejects     voicemailRejections
 }
@@ -133,14 +134,18 @@ func (s *Server) ServeTCP(ctx context.Context, l net.Listener) error {
 		}
 		if !s.Config.Allows(c.RemoteAddr()) {
 			c.Close()
-			s.Logs.Record("tcp_source_rejected", diagnostics.Fields{})
+			if s.traffic.tcpRejected.Add(1) == 1 {
+				s.Logs.Record("tcp_source_rejected", diagnostics.Fields{})
+			}
 			continue
 		}
 		s.mu.Lock()
 		if len(s.conns) >= 8 {
 			s.mu.Unlock()
 			c.Close()
-			s.Logs.Record("tcp_connection_limit", diagnostics.Fields{})
+			if s.traffic.tcpFull.Add(1) == 1 {
+				s.Logs.Record("tcp_connection_limit", diagnostics.Fields{})
+			}
 			continue
 		}
 		s.conns[c] = struct{}{}
@@ -166,6 +171,10 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 		s.mu.Unlock()
 		if ctx.Err() != nil {
 			closed = "tcp_shutdown"
+		}
+		switch closed {
+		case "tcp_frame_invalid", "tcp_identity_rejected", "tcp_parse_failed", "tcp_decode_failed":
+			s.traffic.tcpInvalid.Add(1)
 		}
 		s.Logs.Record(closed, diagnostics.Fields{Session: sess.diagnosticID})
 	}()
@@ -352,7 +361,12 @@ func (s *Server) write(sess *session, value any) error {
 	return nil
 }
 
-func (s *Server) Handler() http.Handler {
+// Handler retains the shared endpoint for installations with one HTTP listener.
+func (s *Server) Handler() http.Handler { return s.managementHandler(true) }
+
+func (s *Server) ManagementHandler() http.Handler { return s.managementHandler(false) }
+
+func (s *Server) managementHandler(shared bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/auth", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, map[string]any{
@@ -531,7 +545,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		http.ServeFile(w, r, p)
 	})
+	uploadHost := ""
+	if s.Config.VoicemailMode() == "public" {
+		upload, err := url.Parse(s.Config.VoicemailAMRURL)
+		panel, panelErr := url.Parse(s.Config.PublicURL)
+		if err == nil && panelErr == nil && !strings.EqualFold(upload.Hostname(), panel.Hostname()) {
+			uploadHost = upload.Hostname()
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.traffic.requests.Add(1)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -541,18 +564,21 @@ func (s *Server) Handler() http.Handler {
 			reply(w, 403, map[string]string{"error": "host_rejected"})
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			if r.Method == http.MethodPost && voicemailUploadPath(r.URL.Path) {
-				if origin := r.Header.Get("Origin"); origin != "" {
-					u, e := url.Parse(origin)
-					if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host != r.Host || u.User != nil {
-						reply(w, 403, map[string]string{"error": "origin_rejected"})
-						return
-					}
-				}
-				s.receiveVoicemail(w, r)
-				return
+		if r.Method == http.MethodPost && voicemailUploadPath(r.URL.Path) {
+			if shared {
+				s.serveUpload(w, r)
+			} else {
+				http.NotFound(w, r)
 			}
+			return
+		}
+		// Extra guard for proxies preserving Host. Never use Host for authentication.
+		host := (&url.URL{Host: r.Host}).Hostname()
+		if uploadHost != "" && strings.EqualFold(strings.TrimSuffix(host, "."), uploadHost) {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
 			localHealth := r.Method == "GET" && r.URL.Path == "/api/health" && loopbackPeer(r.RemoteAddr)
 			publicAuth := r.Method == http.MethodGet && r.URL.Path == "/api/auth"
 			auth := r.Header.Values(s.Config.AdminTokenHeaderName())
@@ -566,16 +592,22 @@ func (s *Server) Handler() http.Handler {
 				reply(w, 403, map[string]string{"error": "origin_rejected"})
 				return
 			}
-			if origin := r.Header.Get("Origin"); origin != "" {
-				u, e := url.Parse(origin)
-				if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host != r.Host || u.User != nil {
-					reply(w, 403, map[string]string{"error": "origin_rejected"})
-					return
-				}
+			if !sameOrigin(r) {
+				reply(w, 403, map[string]string{"error": "origin_rejected"})
+				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host == r.Host && u.User == nil
 }
 
 // Credential-free development is only accessible through loopback host names.

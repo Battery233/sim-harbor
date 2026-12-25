@@ -182,7 +182,7 @@ func TestVoicemailUploadStoresLinksAndBarksOnce(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	audio := []byte("#!AMR\nSYNTHETIC")
+	audio := []byte("#!AMR\n\x04SYNTHETIC-NB")
 	if w := postVoicemail(s, token, audio, start, "192.0.2.1:9"); w.Code != 403 {
 		t.Fatal("outside source accepted", w.Code, w.Body)
 	}
@@ -249,7 +249,7 @@ func TestVoicemailUploadStoresLinksAndBarksOnce(t *testing.T) {
 func TestVoicemailUploadRejectsWhenDisabledOrAllowlistOff(t *testing.T) {
 	token := strings.Repeat("ab", 16)
 	s, _ := fixture(t, 1)
-	if w := postVoicemail(s, token, []byte("#!AMR\nSYNTHETIC"), 1700000000, "127.0.0.1:9"); w.Code != 404 {
+	if w := postVoicemail(s, token, []byte("#!AMR\n\x04SYNTHETIC-NB"), 1700000000, "127.0.0.1:9"); w.Code != 404 {
 		t.Fatal("disabled upload", w.Code)
 	}
 	off := false
@@ -257,7 +257,7 @@ func TestVoicemailUploadRejectsWhenDisabledOrAllowlistOff(t *testing.T) {
 		enableVoicemail(c, token, 1)
 		c.DeviceAllowlistEnabled = &off
 	})
-	if w := postVoicemail(s, token, []byte("#!AMR\nSYNTHETIC"), 1700000000, "127.0.0.1:9"); w.Code != 403 {
+	if w := postVoicemail(s, token, []byte("#!AMR\n\x04SYNTHETIC-NB"), 1700000000, "127.0.0.1:9"); w.Code != 403 {
 		t.Fatal("allowlist off accepted upload", w.Code)
 	}
 }

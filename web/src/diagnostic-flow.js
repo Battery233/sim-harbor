@@ -8,6 +8,8 @@ export const diagnosticCategories = {
 }
 export const diagnosticOutcomes = {
   source_rejected: '上传来源不在允许范围',
+  slot_rejected: '缺少卡槽或该卡槽未开启录音接收',
+  capacity_disk: '数据盘可用空间不足，已暂停写入新录音',
   token_rejected: '上传令牌未通过校验',
   upload_busy: '上传过于频繁或并发已满',
   media_rejected: '音频格式、大小或上传参数不符合要求',

@@ -16,6 +16,35 @@ func ValidAudio(audio []byte) bool {
 	return len(audio) <= MaxBytes && bytes.HasPrefix(audio, []byte(Header))
 }
 
+// ValidUpload requires mostly complete NB frames in new uploads. Follow
+// the player's bounded recovery for reserved frame types. Later damage and a
+// truncated tail remain recoverable. Old files keep their original backup rules.
+func ValidUpload(audio []byte) bool {
+	if !ValidAudio(audio) {
+		return false
+	}
+	complete, damaged := 0, 0
+	for pos := len(Header); pos < len(audio); {
+		header := audio[pos]
+		kind := (header >> 3) & 15
+		size := frameSizes[kind]
+		if size >= 0 && header&0x83 == 0 && pos+1+size <= len(audio) {
+			complete++
+		} else {
+			damaged++
+		}
+		if size < 0 {
+			size = 0
+			if kind <= 11 {
+				size = 5
+			}
+		}
+		pos += 1 + size
+	}
+	// Allow one damaged frame even in short recordings, then one per ten good frames.
+	return complete > 0 && damaged <= 1+complete/10
+}
+
 func ValidMediaID(id string) bool {
 	if len(id) != 32 {
 		return false

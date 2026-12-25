@@ -28,7 +28,7 @@ func TestUnconfiguredBarkStillStoresMessagesCallsAndUploadedAudio(t *testing.T) 
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if w := postVoicemail(s, token, []byte("#!AMR\nSYNTHETIC"), start, "127.0.0.1:9"); w.Code != 200 {
+	if w := postVoicemail(s, token, []byte("#!AMR\n\x04SYNTHETIC-NB"), start, "127.0.0.1:9"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
 	var tasks int

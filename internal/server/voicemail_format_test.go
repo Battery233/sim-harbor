@@ -24,7 +24,7 @@ func TestVoicemailUploadFormatMatchesRecordingBackup(t *testing.T) {
 			for _, tc := range []struct {
 				audio  string
 				status int
-			}{{"#!AMR", 400}, {"#!AMRX\nSYNTHETIC", 400}, {"#!AMR-WB\nSYNTHETIC", 400}, {recording.Header + "SYNTHETIC", 200}} {
+			}{{"#!AMR", 400}, {"#!AMRX\nSYNTHETIC", 400}, {"#!AMR-WB\nSYNTHETIC", 400}, {recording.Header + "\x04SYNTHETIC-NB", 200}} {
 				audio := tc.audio
 				body := bytes.NewBufferString(audio)
 				contentType := "application/octet-stream"

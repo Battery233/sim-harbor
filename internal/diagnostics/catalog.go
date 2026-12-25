@@ -79,6 +79,14 @@ var catalog = map[string]Definition{
 	"notification_queue_failed":       {"error", "notification", "通知队列读取失败"},
 	"notification_persistence_failed": {"error", "notification", "通知结果保存失败；后续尝试可能重复通知"},
 
+	"resource_cpu":           {"warn", "service", "进程 CPU 持续偏高"},
+	"resource_disk":          {"warn", "service", "数据盘空间不足或状态不可用"},
+	"resource_http":          {"warn", "service", "网页请求或连接异常频繁"},
+	"resource_audio":         {"warn", "service", "录音上传或拒收异常频繁"},
+	"resource_tcp":           {"warn", "service", "设备连接异常频繁"},
+	"resource_notified":      {"info", "notification", "运行异常提醒已被 Bark 接受"},
+	"resource_notify_failed": {"warn", "notification", "运行异常提醒未确认，持续异常时会重试"},
+
 	"voicemail_capacity":                    {"warn", "call", "录音容量已达上限，新录音未保存"},
 	"voicemail_capacity_observation_failed": {"warn", "notification", "录音容量提醒状态暂时无法读取或保存"},
 	"voicemail_capacity_notified":           {"info", "notification", "录音容量提醒已被 Bark 接受"},
@@ -92,7 +100,7 @@ var outcomes = map[string]bool{
 	"device_query_failed": true, "device_result_unknown": true, "request_canceled": true,
 	"transport_failed": true, "http_rejected": true, "invalid_response": true,
 	"bark_rejected": true, "accepted": true,
-	"source_rejected": true, "token_rejected": true, "upload_busy": true, "media_rejected": true,
+	"slot_rejected": true, "capacity_disk": true, "source_rejected": true, "token_rejected": true, "upload_busy": true, "media_rejected": true,
 	"capacity_bytes": true, "capacity_files": true, "capacity_records": true, "reception_disabled": true,
 	"duplicate": true, "deleted": true, "unknown": true,
 	"stored": true, "store_failed": true, "total_mismatch": true,

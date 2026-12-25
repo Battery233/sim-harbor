@@ -53,6 +53,15 @@ const selectedMode = computed({
     voicemailConsent.value = false
   },
 })
+const missingPublicSlot = computed(() => {
+  if (selectedMode.value !== 'public' || !values.value.voicemail_amr_url) return false
+  try {
+    const slots = new URL(values.value.voicemail_amr_url).searchParams.getAll('slot')
+    return slots.length !== 1 || slots[0] !== '{{slot}}'
+  } catch {
+    return true
+  }
+})
 const proxySources = computed({
   get: () => (values.value.voicemail_proxy_cidrs || []).join('\n'),
   set: (text) => {
@@ -478,13 +487,13 @@ onUnmounted(() => {
                 <p>如需调整，请到“系统配置 → 高级连接设置”，保存并重启应用，再重新读取本页。</p>
               </div>
               <p v-if="selectedMode === 'public'" class="notice">
-                板子填写公网 HTTPS 上传地址，Tunnel 可用本机 HTTP
-                转发。只开放录音上传路径，不要求邮箱登录；管理页面继续保持保护。
+                板子填写公网 HTTPS 上传地址，Tunnel 可用本机 HTTP 转发。只开放录音上传路径。代理 IP
+                限制只核对转发端，设备 TCP 白名单单独生效。
               </p>
             </div>
             <div class="recording-field">
               <p class="tiny muted">
-                目标卡槽：开启或停用板子设置时使用这些卡槽；留空不会默认修改两张卡。
+                目标卡槽：拒收未选卡槽上报的录音。公网请求必须携带卡槽编号，旧局域网设备可省略。这里也决定下方板子设置的操作范围。
               </p>
               <div class="settings-grid">
                 <label class="consent"
@@ -526,6 +535,10 @@ onUnmounted(() => {
                       : 'http://192.168.31.10:18880/api/voicemail/amr/…'
                   "
               /></label>
+              <p v-if="missingPublicSlot" class="notice">
+                请核对上传地址的卡槽参数，建议使用 <code v-pre>slot={{ slot }}</code
+                >。缺少卡槽、重复传入或卡槽未选中时，公网录音会被拒收。
+              </p>
               <button v-if="!values.voicemail_amr_url" type="button" @click="fillVoicemailURL">
                 生成上传地址模板
               </button>
@@ -566,7 +579,8 @@ onUnmounted(() => {
               <p class="tiny muted">
                 默认 512 MiB。达到容量或 10000
                 条索引上限后拒收新录音，保留旧文件；重复上传仍去重。单次录音最多 2 MiB，同时接收最多
-                2 个请求，允许短时 10 次请求、持续每分钟 60 次。这里不会自动删除录音。已配置 Bark
+                2 个请求，允许短时 10 次请求、持续每分钟 60
+                次。这里不会自动删除录音。写入后预计数据盘剩余不足 512 MiB 时拒收新文件。已配置 Bark
                 时，容量达到一半及此后每增加 32 MiB 会提醒；默认提醒点为 256、288、320
                 MiB，依次递增。
               </p>
@@ -584,7 +598,10 @@ onUnmounted(() => {
           <label class="consent"
             ><input v-model="values.status_alerts_enabled" type="checkbox" />持续异常与恢复提醒
             <InfoTip label="持续异常提醒规则"
-              >板子连续离线15分钟、SIM连续注册异常30分钟，各提醒一次；恢复稳定5分钟后提醒一次，同一故障不重复提醒。查询过期不当SIM异常，板子离线时不同时报SIM故障。应用停机时不能发送提醒；重启重新计时，不补报停机期间故障。两卡推送开关控制短信/来电，此开关独立控制运行异常。</InfoTip
+              >板子连续离线15分钟、SIM连续注册异常30分钟，各提醒一次；恢复稳定5分钟后提醒一次，同一故障不重复提醒。查询过期不当SIM异常，板子离线时不同时报SIM故障。应用停机时不能发送提醒；重启重新计时，不补报停机期间故障。两卡推送开关控制短信/来电，此开关独立控制运行异常。CPU
+              持续偏高、数据盘不足 1 GiB、HTTP
+              或设备连接异常频繁、录音上传或拒收过多时也会推送，同类资源提醒成功后冷却 30
+              分钟。</InfoTip
             ></label
           >
           <label class="consent"

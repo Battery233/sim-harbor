@@ -66,8 +66,9 @@ type voicemailRejections struct {
 }
 
 func (s *Server) recordVoicemailRejection(reason string) {
+	s.traffic.rejections.Add(1)
 	switch reason {
-	case "source_rejected", "token_rejected", "upload_busy", "media_rejected", "capacity_bytes", "capacity_files", "capacity_records", "reception_disabled", "store_failed":
+	case "slot_rejected", "capacity_disk", "source_rejected", "token_rejected", "upload_busy", "media_rejected", "capacity_bytes", "capacity_files", "capacity_records", "reception_disabled", "store_failed":
 	default:
 		reason = "store_failed"
 	}

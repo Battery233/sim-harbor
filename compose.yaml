@@ -7,6 +7,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    cpus: "${SIM_CPUS:-0.50}"
     mem_limit: 256m
     pids_limit: 64
     stop_grace_period: 20s
@@ -16,6 +17,7 @@ services:
         max-size: "2m"
         max-file: "3"
     environment:
+      GOMEMLIMIT: 180MiB
       SIM_ADMIN_TOKEN: ${SIM_ADMIN_TOKEN:?Set the private admin token}
       SIM_AES_KEY: ${SIM_AES_KEY:?Set the 16-byte AES key}
       SIM_AES_IV: ${SIM_AES_IV:?Set the 16-byte AES IV}
